@@ -10,6 +10,11 @@ from typing import List
 import models, schemas, crud, auth
 from database import engine, get_db
 import requests
+from dotenv import load_dotenv
+
+load_dotenv()
+
+AI_ENGINE_URL = os.getenv("AI_ENGINE_URL", "http://localhost:8001")
 
 models.Base.metadata.create_all(bind=engine)
 
@@ -96,7 +101,7 @@ async def upload_resume(
     # Analyze Resume via isolated AI Engine microservice
     try:
         with open(filepath, 'rb') as f:
-            res = requests.post("http://localhost:8001/analyze-resume", files={"resume": f}, data={"role": role})
+            res = requests.post(f"{AI_ENGINE_URL}/analyze-resume", files={"resume": f}, data={"role": role})
             res.raise_for_status()
             resume_extracted_data = res.json()
     except Exception as e:
@@ -111,6 +116,35 @@ async def upload_resume(
     crud.save_resume_data(db, current_user.id, resume_data)
     
     return {"message": "Resume uploaded successfully", "data": resume_extracted_data}
+
+@app.post("/analyze-resume")
+async def analyze_resume(
+    resume: UploadFile = File(...),
+    role: str = Form("Software Engineer"),
+    current_user: models.User = Depends(require_role("student"))
+):
+    try:
+        file_content = await resume.read()
+        res = requests.post(f"{AI_ENGINE_URL}/analyze-resume", files={"resume": (resume.filename, file_content, resume.content_type)}, data={"role": role})
+        res.raise_for_status()
+        return res.json()
+    except requests.exceptions.HTTPError as e:
+        error_msg = res.text if res else str(e)
+        raise HTTPException(status_code=res.status_code if res else 500, detail=f"AI Engine Resume Error: {error_msg}")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"AI Engine Resume Error: {str(e)}")
+
+@app.post("/initialize-session")
+async def initialize_session(
+    domain: str = Form(...),
+    current_user: models.User = Depends(require_role("student"))
+):
+    try:
+        res = requests.post(f"{AI_ENGINE_URL}/initialize-session", data={"domain": domain})
+        res.raise_for_status()
+        return res.json()
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"AI Engine Session Error: {str(e)}")
 
 @app.post("/analyze")
 async def analyze_interview(
@@ -133,7 +167,7 @@ async def analyze_interview(
                 "current_question": current_question,
                 "difficulty": difficulty
             }
-            res = requests.post("http://localhost:8001/analyze", files={"audio": f}, data=payload)
+            res = requests.post(f"{AI_ENGINE_URL}/analyze", files={"audio": f}, data=payload)
             res.raise_for_status()
             ai_data = res.json()
             
